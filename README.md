@@ -29,7 +29,15 @@ Across all domestic flights, [Google Flights reports](https://blog.google/produc
 
 ## Scheduler 
 
-A Github Actons cron job will be used to run this job every Thursday.
+A GitHub Actions cron job runs this every Thursday at 14:17 UTC (9:17 AM Eastern in winter, 10:17 AM in summer).
+
+## Fare Log
+
+Every run appends one row per trip searched to `data/fare_log.csv`: the date checked, destination, travel dates, days out, the fare picked, stops, airline, and Google's price level and typical price range. The workflow then commits the file back to the repo.
+
+This does two things:
+- **Price history:** over time, the log shows when fares on each route actually bottom out, to check against the CheapAir and Google timing above.
+- **Keeps the schedule running:** GitHub pauses scheduled workflows in public repos with no activity for 60 days. The weekly commit keeps the repo active, so the Thursday job keeps running. If GitHub ever does pause it, re-enable it from the Actions tab.
 
 ## Alerts 
 

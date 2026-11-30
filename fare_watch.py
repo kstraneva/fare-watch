@@ -14,6 +14,7 @@ Environment variables:
 from __future__ import annotations
 
 import argparse
+import csv
 import datetime as dt
 import os
 import sys
@@ -30,6 +31,11 @@ CALLMEBOT_URL = "https://api.callmebot.com/whatsapp.php"
 THURSDAY = 3  # date.weekday()
 AIRLINE_NAMES = {"DL": "Delta", "WN": "Southwest", "UA": "United", "B6": "JetBlue"}
 MAX_LINES_IN_MESSAGE = 12
+LOG_FIELDS = [
+    "checked_on", "destination", "pattern", "depart", "return", "days_out",
+    "price", "stops", "total_minutes", "airlines", "origin",
+    "google_price_level", "google_typical_low", "google_typical_high", "note",
+]
 
 
 @dataclass(frozen=True)
@@ -156,6 +162,43 @@ def choose_fare(fares: list[Fare], cfg: dict) -> Fare | None:
     return nonstop or one_stop
 
 
+# ---------- fare log ----------
+
+def log_row(trip: Trip, today: dt.date, fare: Fare | None, insights: dict, note: str = "") -> dict:
+    typical = insights.get("typical_price_range") or ["", ""]
+    return {
+        "checked_on": today.isoformat(),
+        "destination": trip.dest,
+        "pattern": trip.pattern,
+        "depart": trip.depart.isoformat(),
+        "return": trip.ret.isoformat(),
+        "days_out": (trip.depart - today).days,
+        "price": fare.price if fare else "",
+        "stops": fare.stops if fare else "",
+        "total_minutes": fare.minutes if fare else "",
+        "airlines": "/".join(fare.airlines) if fare else "",
+        "origin": fare.origin if fare else "",
+        "google_price_level": insights.get("price_level", ""),
+        "google_typical_low": typical[0],
+        "google_typical_high": typical[1],
+        "note": note,
+    }
+
+
+def append_log(rows: list[dict], path: Path) -> None:
+    """Append one row per searched trip. The weekly commit of this file also keeps the
+    public repo 'active', so GitHub doesn't pause the schedule after 60 days."""
+    if not rows:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    is_new = not path.exists()
+    with open(path, "a", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=LOG_FIELDS)
+        if is_new:
+            writer.writeheader()
+        writer.writerows(rows)
+
+
 # ---------- alerting ----------
 
 def google_flights_link(trip: Trip) -> str:
@@ -232,19 +275,27 @@ def main(argv: list[str] | None = None) -> int:
         print("ERROR: SERPAPI_KEY is not set.")
         return 1
 
-    hits, failures = [], 0
+    hits, failures, rows = [], 0, []
     for trip in trips:
         try:
-            fare = choose_fare(parse_fares(search(trip, cfg, api_key)), cfg)
+            data = search(trip, cfg, api_key)
+            fare = choose_fare(parse_fares(data), cfg)
         except Exception as e:  # keep going; one bad search shouldn't kill the run
             failures += 1
             print(f"  ✗ {trip.dest} {trip.depart}: {e}")
+            rows.append(log_row(trip, args.today, None, {}, note=f"error: {e}"[:200]))
             continue
+        rows.append(log_row(trip, args.today, fare, data.get("price_insights") or {},
+                            note="" if fare else "no qualifying fare"))
         label = f"${fare.price} ({'nonstop' if fare.stops == 0 else '1 stop'}, {'/'.join(fare.airlines)})" if fare else "no qualifying fare"
         print(f"  {trip.dest} {trip.pattern} {trip.depart}: {label}")
         if fare and fare.price < cfg["alert_price"]:
             hits.append((trip, fare))
         time.sleep(1)
+
+    log_file = cfg.get("log_file", "data/fare_log.csv")
+    append_log(rows, Path(__file__).parent / log_file)
+    print(f"Logged {len(rows)} rows to {log_file}")
 
     if failures == len(trips):
         print("ERROR: every search failed.")

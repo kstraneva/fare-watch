@@ -14,12 +14,14 @@ on:
         default: plan
 
 permissions:
-  contents: read
+  contents: write   # needed to commit data/fare_log.csv
 
 jobs:
   watch:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      MODE: ${{ github.event_name == 'schedule' && 'live' || inputs.mode }}
     steps:
       - uses: actions/checkout@v4
 
@@ -35,10 +37,22 @@ jobs:
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
           CALLMEBOT_PHONE: ${{ secrets.CALLMEBOT_PHONE }}
           CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
-          MODE: ${{ github.event_name == 'schedule' && 'live' || inputs.mode }}
         run: |
           case "$MODE" in
             plan)    python fare_watch.py --plan ;;
             dry-run) python fare_watch.py --dry-run ;;
             live)    python fare_watch.py ;;
           esac
+
+      # Commit the fare log. This saves price history and, because the repo gets a commit
+      # every week, keeps GitHub from pausing the schedule after 60 days of inactivity.
+      - name: Commit fare log
+        if: ${{ !cancelled() && env.MODE != 'plan' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/fare_log.csv 2>/dev/null || exit 0
+          git diff --cached --quiet && exit 0
+          git commit -m "Log fares $(date -u +%F)"
+          git pull --rebase
+          git push

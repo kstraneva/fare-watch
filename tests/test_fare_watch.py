@@ -105,6 +105,39 @@ def test_parse_fares():
     ]
 
 
+def test_dry_run_writes_log_and_does_not_send(tmp_path, monkeypatch):
+    import csv
+    import yaml
+
+    log = tmp_path / "fare_log.csv"
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(yaml.safe_dump({**CFG, "log_file": str(log)}))
+
+    data = dict(SAMPLE, price_insights={"price_level": "high", "typical_price_range": [180, 335]})
+    calls = {"search": 0}
+
+    def fake_search(trip, cfg, key):
+        calls["search"] += 1
+        if trip.dest == "RNO":
+            raise RuntimeError("boom")
+        return data
+
+    monkeypatch.setattr(fw, "search", fake_search)
+    monkeypatch.setattr(fw.time, "sleep", lambda s: None)
+    monkeypatch.setattr(fw, "send_whatsapp", lambda *a: (_ for _ in ()).throw(AssertionError("sent")))
+    monkeypatch.setenv("SERPAPI_KEY", "test")
+
+    for _ in range(2):  # second run appends without a second header
+        assert fw.main(["--dry-run", "--config", str(cfg_path), "--today", "2026-12-03"]) == 0
+
+    rows = list(csv.DictReader(log.open()))
+    assert len(rows) == calls["search"] == 96  # 48 trips x 2 runs, one row each
+    phx = next(r for r in rows if r["destination"] == "PHX")
+    assert phx["price"] == "412" and phx["stops"] == "0" and phx["days_out"] == "28"
+    assert phx["google_price_level"] == "high" and phx["google_typical_high"] == "335"
+    assert next(r for r in rows if r["destination"] == "RNO")["note"].startswith("error: boom")
+
+
 def test_message_flags_hot_fares_first():
     trip = fw.Trip("PHX", dt.date(2027, 1, 14), dt.date(2027, 1, 17), "Thu-Sun")
     msg = fw.build_message([(trip, fare(367)), (trip, fare(289))], CFG)

@@ -27,6 +27,9 @@ one_stop_min_savings: 100   # 1-stop only beats a nonstop if it is more than $10
 alert_price: 400   # list trips under this price
 hot_price: 300     # flag trips under this price at the top
 
+# Every searched trip is appended here; the workflow commits it after each run.
+log_file: data/fare_log.csv
+
 # Safety cap so a bad config can't burn through the 250/month free SerpApi plan.
 max_searches_per_run: 50
 currency: USD
