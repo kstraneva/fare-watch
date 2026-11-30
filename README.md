@@ -40,6 +40,3 @@ Alert rules:
 - Trips under $300 are flagged at the top of the message.
 - If nothing qualifies, no message is sent.
 
-## Status: 
-
-Waiting for the CallMeBot to reopen to send messages... CallMeBot.com
