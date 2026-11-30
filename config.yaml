@@ -1,0 +1,32 @@
+# fare-watch settings — mirrors the rules in README.md.
+
+# All NYC airports go into one search (comma-separated), so they cost 1 search, not 3.
+origins: [JFK, LGA, EWR]
+destinations: [SLC, PHX, RNO, AUS, LAX, SEA]
+
+# IATA codes: Delta, Southwest, United, JetBlue
+airlines: [DL, WN, UA, B6]
+
+# Trips always depart Thursday; value = days until the return flight.
+date_patterns:
+  Thu-Sun: 3
+  Thu-Tue: 5
+
+# How many weeks ahead to search, by the trip's departure month.
+search_window_weeks:
+  default: [4, 7]   # winter, spring, summer
+  fall: [5, 8]      # trips departing in fall_months
+fall_months: [9, 10, 11]
+max_weekends_per_run: 4   # 4 weekends x 2 patterns x 6 cities = 48 searches/run, ~209/month
+
+# Stops and travel time
+max_one_stop_minutes: 600   # 10 hours, including layover
+one_stop_min_savings: 100   # 1-stop only beats a nonstop if it is more than $100 cheaper
+
+# Alerts
+alert_price: 400   # list trips under this price
+hot_price: 300     # flag trips under this price at the top
+
+# Safety cap so a bad config can't burn through the 250/month free SerpApi plan.
+max_searches_per_run: 50
+currency: USD

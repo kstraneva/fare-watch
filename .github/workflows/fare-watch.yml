@@ -1,0 +1,44 @@
+name: fare-watch
+
+on:
+  schedule:
+    # Thursdays at 14:17 UTC (9:17 AM Eastern in winter, 10:17 AM in summer).
+    # GitHub may start scheduled runs a little late.
+    - cron: "17 14 * * 4"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "plan = list trips (no API calls), dry-run = search but don't send, live = search and send"
+        type: choice
+        options: [plan, dry-run, live]
+        default: plan
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Run fare-watch
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          CALLMEBOT_PHONE: ${{ secrets.CALLMEBOT_PHONE }}
+          CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+          MODE: ${{ github.event_name == 'schedule' && 'live' || inputs.mode }}
+        run: |
+          case "$MODE" in
+            plan)    python fare_watch.py --plan ;;
+            dry-run) python fare_watch.py --dry-run ;;
+            live)    python fare_watch.py ;;
+          esac
