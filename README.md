@@ -37,7 +37,7 @@ Every run appends one row per trip searched to `data/fare_log.csv`: the date che
 
 This does two things:
 - **Price history:** over time, the log shows when fares on each route actually bottom out, to check against the CheapAir and Google timing above.
-- **Keeps the schedule running:** GitHub pauses scheduled workflows in public repos with no activity for 60 days. The weekly commit keeps the repo active, so the Thursday job keeps running. If GitHub ever does pause it, re-enable it from the Actions tab.
+- **Keeps the schedule running:** GitHub pauses scheduled workflows in public repos with no activity for 60 days. The weekly commit keeps the repo active, so the Thursday job keeps running.
 
 ## Alerts 
 
@@ -47,4 +47,3 @@ Alert rules:
 - Every Thursday, one WhatsApp message lists all trips under $400 that meet the restrictions above.
 - Trips under $300 are flagged at the top of the message.
 - If nothing qualifies, no message is sent.
-
