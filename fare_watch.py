@@ -28,9 +28,9 @@ import yaml
 
 SERPAPI_URL = "https://serpapi.com/search.json"
 CALLMEBOT_URL = "https://api.callmebot.com/whatsapp.php"
+SHORTENER_URL = "https://is.gd/create.php"
 THURSDAY = 3  # date.weekday()
 AIRLINE_NAMES = {"DL": "Delta", "WN": "Southwest", "UA": "United", "B6": "JetBlue"}
-MAX_LINES_IN_MESSAGE = 12
 LOG_FIELDS = [
     "checked_on", "destination", "pattern", "depart", "return", "days_out",
     "price", "stops", "total_minutes", "airlines", "origin",
@@ -203,37 +203,80 @@ def append_log(rows: list[dict], path: Path) -> None:
 
 def google_flights_link(trip: Trip) -> str:
     q = f"Flights to {trip.dest} from NYC on {trip.depart} through {trip.ret}"
-    return "https://www.google.com/travel/flights?q=" + urllib.parse.quote(q)
+    # quote_plus turns spaces into "+" instead of "%20", which keeps the link shorter.
+    return "https://www.google.com/travel/flights?q=" + urllib.parse.quote_plus(q)
+
+
+def shorten_link(url: str) -> str:
+    """Shorten a link with is.gd (free, no API key). Falls back to the full link on any error."""
+    try:
+        resp = requests.get(SHORTENER_URL, params={"format": "simple", "url": url}, timeout=10)
+        short = resp.text.strip()
+        if resp.status_code == 200 and short.startswith("https://"):
+            return short
+        print(f"WARNING: link shortener refused ({resp.status_code}: {short[:100]}); using full link.")
+    except requests.RequestException as e:
+        print(f"WARNING: link shortener failed ({e}); using full link.")
+    return url
+
+
+def trip_link(trip: Trip, cfg: dict) -> str:
+    url = google_flights_link(trip)
+    return shorten_link(url) if cfg.get("shorten_links", True) else url
 
 
 def short_date(d: dt.date) -> str:
     return f"{d:%a} {d.month}/{d.day}"
 
 
-def fare_line(trip: Trip, fare: Fare) -> str:
-    if fare.stops == 0:
-        stops = "nonstop"
-    else:
-        stops = f"1 stop, {fare.minutes // 60}h{fare.minutes % 60:02d}"
+def fare_line(trip: Trip, fare: Fare, cfg: dict) -> str:
+    # Kept short so more fares fit under CallMeBot's ~750-character limit:
+    # trips always leave Thursday, and "nonstop" is the default, so only stops are spelled out.
     airline = "/".join(AIRLINE_NAMES.get(a, a) for a in fare.airlines)
-    return (f"${fare.price} {fare.origin}→{trip.dest} · {short_date(trip.depart)}–{short_date(trip.ret)}"
-            f" · {stops} · {airline}\n{google_flights_link(trip)}")
+    hot = "🔥" if fare.price < cfg["hot_price"] else ""
+    stops = "" if fare.stops == 0 else f" · 1 stop {fare.minutes // 60}h{fare.minutes % 60:02d}"
+    d, r = trip.depart, trip.ret
+    return f"{hot}${fare.price} {fare.origin} {d.month}/{d.day}–{r:%a} {r.month}/{r.day} · {airline}{stops}"
 
 
-def build_message(hits: list[tuple[Trip, Fare]], cfg: dict) -> str:
-    hits = sorted(hits, key=lambda h: h[1].price)
-    shown, extra = hits[:MAX_LINES_IN_MESSAGE], len(hits) - MAX_LINES_IN_MESSAGE
-    hot = [h for h in shown if h[1].price < cfg["hot_price"]]
-    rest = [h for h in shown if h[1].price >= cfg["hot_price"]]
-
-    lines = [f"✈️ *fare-watch*: {len(hits)} weekend trip(s) under ${cfg['alert_price']}"]
-    if hot:
-        lines += ["", f"🔥 *Under ${cfg['hot_price']}*"] + [fare_line(t, f) for t, f in hot]
-    if rest:
-        lines += ["", f"*Under ${cfg['alert_price']}*"] + [fare_line(t, f) for t, f in rest]
+def _render(groups: list[tuple[str, list[tuple[Trip, Fare]]]], links: dict[str, str],
+            total: int, extra: int, cfg: dict) -> str:
+    lines = [f"✈️ *fare-watch*: {total} trip(s) under ${cfg['alert_price']}"
+             f" (🔥 <${cfg['hot_price']}, Thu departures, nonstop unless noted)"]
+    for dest, fares in groups:
+        lines += ["", f"*NYC→{dest}* {links[dest]}"] + [fare_line(t, f, cfg) for t, f in fares]
     if extra > 0:
         lines += ["", f"+{extra} more in the GitHub Actions log"]
     return "\n".join(lines)
+
+
+def build_message(hits: list[tuple[Trip, Fare]], cfg: dict) -> str:
+    """One section per destination, cheapest destination first, with a single Google Flights
+    link per destination (set to that destination's cheapest dates). Fares are added
+    cheapest-first until the message would exceed max_message_chars (CallMeBot cuts
+    messages off at roughly 750 characters)."""
+    hits = sorted(hits, key=lambda h: h[1].price)
+    limit = cfg.get("max_message_chars", 700)
+
+    links: dict[str, str] = {}
+    for t, _ in hits:  # first hit per destination is its cheapest
+        if t.dest not in links:
+            links[t.dest] = trip_link(t, cfg)
+
+    def grouped(shown):
+        by_dest: dict[str, list] = {}
+        for t, f in shown:
+            by_dest.setdefault(t.dest, []).append((t, f))
+        return list(by_dest.items())
+
+    shown = hits[:1]  # always show at least the cheapest fare
+    for h in hits[1:]:
+        trial = shown + [h]
+        # Measured in UTF-8 bytes, which is stricter than characters (emoji count as 4).
+        if len(_render(grouped(trial), links, len(hits), len(hits) - len(trial), cfg).encode()) > limit:
+            break
+        shown = trial
+    return _render(grouped(shown), links, len(hits), len(hits) - len(shown), cfg)
 
 
 def send_whatsapp(text: str, phone: str, apikey: str) -> None:

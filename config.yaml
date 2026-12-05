@@ -26,6 +26,8 @@ one_stop_min_savings: 100   # 1-stop only beats a nonstop if it is more than $10
 # Alerts
 alert_price: 400   # list trips under this price
 hot_price: 300     # flag trips under this price at the top
+shorten_links: true   # shorten Google Flights links with is.gd so the WhatsApp message stays short
+max_message_chars: 700   # CallMeBot cut a message off at ~750 characters; fit as many fares as possible (cheapest first) under this
 
 # Every searched trip is appended here; the workflow commits it after each run.
 log_file: data/fare_log.csv

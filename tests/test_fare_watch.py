@@ -124,6 +124,7 @@ def test_dry_run_writes_log_and_does_not_send(tmp_path, monkeypatch):
 
     monkeypatch.setattr(fw, "search", fake_search)
     monkeypatch.setattr(fw.time, "sleep", lambda s: None)
+    monkeypatch.setattr(fw, "shorten_link", lambda url: url)
     monkeypatch.setattr(fw, "send_whatsapp", lambda *a: (_ for _ in ()).throw(AssertionError("sent")))
     monkeypatch.setenv("SERPAPI_KEY", "test")
 
@@ -138,9 +139,84 @@ def test_dry_run_writes_log_and_does_not_send(tmp_path, monkeypatch):
     assert next(r for r in rows if r["destination"] == "RNO")["note"].startswith("error: boom")
 
 
-def test_message_flags_hot_fares_first():
+def test_message_marks_hot_fares_and_sorts_by_price(monkeypatch):
+    monkeypatch.setattr(fw, "shorten_link", lambda url: url)
     trip = fw.Trip("PHX", dt.date(2027, 1, 14), dt.date(2027, 1, 17), "Thu-Sun")
     msg = fw.build_message([(trip, fare(367)), (trip, fare(289))], CFG)
-    assert msg.index("Under $300") < msg.index("$289") < msg.index("Under $400") < msg.index("$367")
-    assert "Thu 1/14–Sun 1/17" in msg
+    assert msg.index("🔥$289") < msg.index("$367")
+    assert "🔥$367" not in msg
+    assert "1/14–Sun 1/17" in msg
     assert "google.com/travel/flights" in msg
+
+
+def test_one_link_per_destination(monkeypatch):
+    monkeypatch.setattr(fw, "shorten_link", lambda url: url)
+    phx1 = fw.Trip("PHX", dt.date(2027, 1, 14), dt.date(2027, 1, 17), "Thu-Sun")
+    phx2 = fw.Trip("PHX", dt.date(2027, 1, 21), dt.date(2027, 1, 26), "Thu-Tue")
+    slc = fw.Trip("SLC", dt.date(2027, 1, 14), dt.date(2027, 1, 17), "Thu-Sun")
+    msg = fw.build_message([(phx1, fare(350)), (phx2, fare(250)), (slc, fare(300))], CFG)
+    assert msg.count("google.com/travel/flights") == 2
+    assert msg.index("NYC→PHX") < msg.index("NYC→SLC")  # cheapest destination first
+    phx_link = fw.google_flights_link(phx2)  # PHX link uses its cheapest dates
+    assert phx_link in msg and fw.google_flights_link(phx1) not in msg
+
+
+def test_fits_as_many_fares_as_the_limit_allows(monkeypatch):
+    monkeypatch.setattr(fw, "shorten_link", lambda url: "https://is.gd/x")
+    trips = [fw.Trip(d, dt.date(2027, 1, 14) + dt.timedelta(weeks=w), dt.date(2027, 1, 17) + dt.timedelta(weeks=w), "Thu-Sun")
+             for d in ("PHX", "SLC", "AUS") for w in range(10)]
+    hits = [(t, fare(200 + i)) for i, t in enumerate(trips)]
+    msg = fw.build_message(hits, {**CFG, "max_message_chars": 600})
+    assert len(msg.encode()) <= 600
+    shown = msg.count("$2")
+    assert shown > 5 and f"+{len(hits) - shown} more" in msg
+    full = fw.build_message(hits, {**CFG, "max_message_chars": 100000})
+    assert "more in the GitHub" not in full and full.count("https://is.gd/x") == 3
+
+
+# ---- link shortening ----
+
+class FakeResp:
+    def __init__(self, status, text):
+        self.status_code, self.text = status, text
+
+
+def test_link_uses_plus_for_spaces():
+    trip = fw.Trip("PHX", dt.date(2027, 1, 14), dt.date(2027, 1, 17), "Thu-Sun")
+    link = fw.google_flights_link(trip)
+    assert "%20" not in link and "Flights+to+PHX+from+NYC" in link
+
+
+def test_message_uses_short_link_once_per_trip(monkeypatch):
+    calls = []
+    def fake_get(url, params, timeout):
+        calls.append(params["url"])
+        return FakeResp(200, "https://is.gd/abc123\n")
+    monkeypatch.setattr(fw.requests, "get", fake_get)
+    trip = fw.Trip("PHX", dt.date(2027, 1, 14), dt.date(2027, 1, 17), "Thu-Sun")
+    msg = fw.build_message([(trip, fare(367)), (trip, fare(289))], CFG)
+    assert msg.count("https://is.gd/abc123") == 1
+    assert len(calls) == 1
+    assert "google.com/travel/flights" not in msg
+
+
+def test_shortener_failure_falls_back_to_full_link(monkeypatch):
+    def boom(*a, **k):
+        raise fw.requests.ConnectionError("down")
+    monkeypatch.setattr(fw.requests, "get", boom)
+    assert fw.shorten_link("https://example.com/long") == "https://example.com/long"
+    monkeypatch.setattr(fw.requests, "get", lambda *a, **k: FakeResp(200, "Error: rate limited"))
+    assert fw.shorten_link("https://example.com/long") == "https://example.com/long"
+
+
+def test_shortening_can_be_turned_off(monkeypatch):
+    monkeypatch.setattr(fw, "shorten_link", lambda url: (_ for _ in ()).throw(AssertionError("called")))
+    trip = fw.Trip("PHX", dt.date(2027, 1, 14), dt.date(2027, 1, 17), "Thu-Sun")
+    msg = fw.build_message([(trip, fare(289))], {**CFG, "shorten_links": False})
+    assert "google.com/travel/flights" in msg
+
+
+def test_one_stop_fares_show_travel_time():
+    trip = fw.Trip("PHX", dt.date(2027, 1, 14), dt.date(2027, 1, 19), "Thu-Tue")
+    assert fw.fare_line(trip, fare(250), CFG) == "🔥$250 EWR 1/14–Tue 1/19 · United"
+    assert fw.fare_line(trip, fare(350, stops=1, minutes=510), CFG).endswith("· United · 1 stop 8h30")
