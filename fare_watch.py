@@ -252,31 +252,45 @@ def _render(groups: list[tuple[str, list[tuple[Trip, Fare]]]], links: dict[str, 
 
 def build_message(hits: list[tuple[Trip, Fare]], cfg: dict) -> str:
     """One section per destination, cheapest destination first, with a single Google Flights
-    link per destination (set to that destination's cheapest dates). Fares are added
-    cheapest-first until the message would exceed max_message_chars (CallMeBot cuts
-    messages off at roughly 750 characters)."""
-    hits = sorted(hits, key=lambda h: h[1].price)
+    link per destination (set to that destination's cheapest dates).
+
+    Each destination keeps at most max_trips_per_destination trips: its cheapest fares,
+    with the earlier Thursday winning a tie. Within a destination, the kept trips are listed
+    by date. Fares are then added cheapest-first until the message would exceed
+    max_message_chars (CallMeBot cuts messages off at roughly 750 characters)."""
+    cap = cfg.get("max_trips_per_destination", 3)
+    hits = sorted(hits, key=lambda h: (h[1].price, h[0].depart, h[0].ret))
     limit = cfg.get("max_message_chars", 700)
 
+    kept: list[tuple[Trip, Fare]] = []
+    per_dest: dict[str, int] = {}
+    for t, f in hits:
+        if per_dest.get(t.dest, 0) < cap:
+            kept.append((t, f))
+            per_dest[t.dest] = per_dest.get(t.dest, 0) + 1
+
     links: dict[str, str] = {}
-    for t, _ in hits:  # first hit per destination is its cheapest
+    for t, _ in kept:  # first hit per destination is its cheapest
         if t.dest not in links:
             links[t.dest] = trip_link(t, cfg)
 
     def grouped(shown):
+        # Destinations in cheapest-first order; each destination's trips by date.
         by_dest: dict[str, list] = {}
         for t, f in shown:
             by_dest.setdefault(t.dest, []).append((t, f))
-        return list(by_dest.items())
+        return [(d, sorted(fs, key=lambda h: (h[0].depart, h[0].ret, h[1].price)))
+                for d, fs in by_dest.items()]
 
-    shown = hits[:1]  # always show at least the cheapest fare
-    for h in hits[1:]:
+    total = len(hits)
+    shown = kept[:1]  # always show at least the cheapest fare
+    for h in kept[1:]:
         trial = shown + [h]
         # Measured in UTF-8 bytes, which is stricter than characters (emoji count as 4).
-        if len(_render(grouped(trial), links, len(hits), len(hits) - len(trial), cfg).encode()) > limit:
+        if len(_render(grouped(trial), links, total, total - len(trial), cfg).encode()) > limit:
             break
         shown = trial
-    return _render(grouped(shown), links, len(hits), len(hits) - len(shown), cfg)
+    return _render(grouped(shown), links, total, total - len(shown), cfg)
 
 
 def send_whatsapp(text: str, phone: str, apikey: str) -> None:

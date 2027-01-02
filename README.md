@@ -45,5 +45,6 @@ CallMeBot on WhatsApp will be used to receive alerts as messages.
 
 Alert rules:
 - Every Thursday, one WhatsApp message lists all trips under $400 that meet the restrictions above.
-- Trips under $300 are flagged at the top of the message.
+- Trips under $300 are flagged with 🔥.
+- Each destination lists at most 3 trips: its cheapest fares (the earlier Thursday wins a tie), shown in date order. Set `max_trips_per_destination` in `config.yaml` to change this.
 - If nothing qualifies, no message is sent.

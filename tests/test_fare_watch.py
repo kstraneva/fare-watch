@@ -166,12 +166,39 @@ def test_fits_as_many_fares_as_the_limit_allows(monkeypatch):
     trips = [fw.Trip(d, dt.date(2027, 1, 14) + dt.timedelta(weeks=w), dt.date(2027, 1, 17) + dt.timedelta(weeks=w), "Thu-Sun")
              for d in ("PHX", "SLC", "AUS") for w in range(10)]
     hits = [(t, fare(200 + i)) for i, t in enumerate(trips)]
-    msg = fw.build_message(hits, {**CFG, "max_message_chars": 600})
+    msg = fw.build_message(hits, {**CFG, "max_message_chars": 600, "max_trips_per_destination": 10})
     assert len(msg.encode()) <= 600
     shown = msg.count("$2")
     assert shown > 5 and f"+{len(hits) - shown} more" in msg
-    full = fw.build_message(hits, {**CFG, "max_message_chars": 100000})
+    full = fw.build_message(hits, {**CFG, "max_message_chars": 100000, "max_trips_per_destination": 10})
     assert "more in the GitHub" not in full and full.count("https://is.gd/x") == 3
+
+
+def test_keeps_3_cheapest_trips_per_destination_listed_by_date(monkeypatch):
+    monkeypatch.setattr(fw, "shorten_link", lambda url: "https://is.gd/x")
+    def phx(week, pattern="Thu-Sun"):
+        d = dt.date(2027, 1, 14) + dt.timedelta(weeks=week)
+        return fw.Trip("PHX", d, d + dt.timedelta(days=3 if pattern == "Thu-Sun" else 5), pattern)
+    hits = [(phx(0), fare(390)), (phx(1), fare(250)), (phx(2), fare(310)),
+            (phx(3), fare(250)), (phx(3, "Thu-Tue"), fare(250)), (phx(4), fare(395))]
+    msg = fw.build_message(hits, {**CFG, "max_message_chars": 100000})
+    lines = [l for l in msg.splitlines() if l.lstrip("🔥").startswith("$")]
+    # Cheapest 3: the three $250 fares (the $310 and higher are dropped), listed by date.
+    assert lines == ["🔥$250 EWR 1/21–Sun 1/24 · United",
+                     "🔥$250 EWR 2/4–Sun 2/7 · United",
+                     "🔥$250 EWR 2/4–Tue 2/9 · United"]
+    assert "6 trip(s)" in msg and "+3 more" in msg
+
+
+def test_cap_applies_per_destination(monkeypatch):
+    monkeypatch.setattr(fw, "shorten_link", lambda url: "https://is.gd/x")
+    trips = [fw.Trip(d, dt.date(2027, 1, 14) + dt.timedelta(weeks=w), dt.date(2027, 1, 17) + dt.timedelta(weeks=w), "Thu-Sun")
+             for d in ("PHX", "SLC") for w in range(5)]
+    hits = [(t, fare(200 + i)) for i, t in enumerate(trips)]
+    msg = fw.build_message(hits, {**CFG, "max_message_chars": 100000})
+    phx = msg.split("NYC→SLC")[0]
+    assert phx.count("$2") == 3 and msg.count("$2") == 6
+    assert "$200" in phx and "$203" not in msg and "$205" in msg
 
 
 # ---- link shortening ----
