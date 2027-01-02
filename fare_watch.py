@@ -233,18 +233,16 @@ def fare_line(trip: Trip, fare: Fare, cfg: dict) -> str:
     # Kept short so more fares fit under CallMeBot's ~750-character limit:
     # trips always leave Thursday, and "nonstop" is the default, so only stops are spelled out.
     airline = "/".join(AIRLINE_NAMES.get(a, a) for a in fare.airlines)
-    hot = "🔥" if fare.price < cfg["hot_price"] else ""
-    stops = "" if fare.stops == 0 else f" · 1 stop {fare.minutes // 60}h{fare.minutes % 60:02d}"
+    stops = "" if fare.stops == 0 else f" | 1 stop {fare.minutes // 60}h{fare.minutes % 60:02d}"
     d, r = trip.depart, trip.ret
-    return f"{hot}${fare.price} {fare.origin} {d.month}/{d.day}–{r:%a} {r.month}/{r.day} · {airline}{stops}"
+    return f"${fare.price} {fare.origin} {d.month}/{d.day}-{r.month}/{r.day} | {airline}{stops}"
 
 
 def _render(groups: list[tuple[str, list[tuple[Trip, Fare]]]], links: dict[str, str],
             total: int, extra: int, cfg: dict) -> str:
-    lines = [f"✈️ *fare-watch*: {total} trip(s) under ${cfg['alert_price']}"
-             f" (🔥 <${cfg['hot_price']}, Thu departures, nonstop unless noted)"]
+    lines = [f"*fare-watch*: {total} trip(s) under ${cfg['alert_price']}"]
     for dest, fares in groups:
-        lines += ["", f"*NYC→{dest}* {links[dest]}"] + [fare_line(t, f, cfg) for t, f in fares]
+        lines += ["", f"*NYC->{dest}* {links[dest]}"] + [fare_line(t, f, cfg) for t, f in fares]
     if extra > 0:
         lines += ["", f"+{extra} more in the GitHub Actions log"]
     return "\n".join(lines)

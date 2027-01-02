@@ -139,13 +139,13 @@ def test_dry_run_writes_log_and_does_not_send(tmp_path, monkeypatch):
     assert next(r for r in rows if r["destination"] == "RNO")["note"].startswith("error: boom")
 
 
-def test_message_marks_hot_fares_and_sorts_by_price(monkeypatch):
+def test_message_sorts_same_trip_by_price(monkeypatch):
     monkeypatch.setattr(fw, "shorten_link", lambda url: url)
     trip = fw.Trip("PHX", dt.date(2027, 1, 14), dt.date(2027, 1, 17), "Thu-Sun")
     msg = fw.build_message([(trip, fare(367)), (trip, fare(289))], CFG)
-    assert msg.index("🔥$289") < msg.index("$367")
-    assert "🔥$367" not in msg
-    assert "1/14–Sun 1/17" in msg
+    assert msg.index("$289") < msg.index("$367")
+    assert msg.isascii()  # plain ASCII keeps the URL-encoded message short
+    assert "1/14-1/17" in msg
     assert "google.com/travel/flights" in msg
 
 
@@ -156,7 +156,7 @@ def test_one_link_per_destination(monkeypatch):
     slc = fw.Trip("SLC", dt.date(2027, 1, 14), dt.date(2027, 1, 17), "Thu-Sun")
     msg = fw.build_message([(phx1, fare(350)), (phx2, fare(250)), (slc, fare(300))], CFG)
     assert msg.count("google.com/travel/flights") == 2
-    assert msg.index("NYC→PHX") < msg.index("NYC→SLC")  # cheapest destination first
+    assert msg.index("NYC->PHX") < msg.index("NYC->SLC")  # cheapest destination first
     phx_link = fw.google_flights_link(phx2)  # PHX link uses its cheapest dates
     assert phx_link in msg and fw.google_flights_link(phx1) not in msg
 
@@ -182,11 +182,11 @@ def test_keeps_3_cheapest_trips_per_destination_listed_by_date(monkeypatch):
     hits = [(phx(0), fare(390)), (phx(1), fare(250)), (phx(2), fare(310)),
             (phx(3), fare(250)), (phx(3, "Thu-Tue"), fare(250)), (phx(4), fare(395))]
     msg = fw.build_message(hits, {**CFG, "max_message_chars": 100000})
-    lines = [l for l in msg.splitlines() if l.lstrip("🔥").startswith("$")]
+    lines = [l for l in msg.splitlines() if l.startswith("$")]
     # Cheapest 3: the three $250 fares (the $310 and higher are dropped), listed by date.
-    assert lines == ["🔥$250 EWR 1/21–Sun 1/24 · United",
-                     "🔥$250 EWR 2/4–Sun 2/7 · United",
-                     "🔥$250 EWR 2/4–Tue 2/9 · United"]
+    assert lines == ["$250 EWR 1/21-1/24 | United",
+                     "$250 EWR 2/4-2/7 | United",
+                     "$250 EWR 2/4-2/9 | United"]
     assert "6 trip(s)" in msg and "+3 more" in msg
 
 
@@ -196,7 +196,7 @@ def test_cap_applies_per_destination(monkeypatch):
              for d in ("PHX", "SLC") for w in range(5)]
     hits = [(t, fare(200 + i)) for i, t in enumerate(trips)]
     msg = fw.build_message(hits, {**CFG, "max_message_chars": 100000})
-    phx = msg.split("NYC→SLC")[0]
+    phx = msg.split("NYC->SLC")[0]
     assert phx.count("$2") == 3 and msg.count("$2") == 6
     assert "$200" in phx and "$203" not in msg and "$205" in msg
 
@@ -245,5 +245,5 @@ def test_shortening_can_be_turned_off(monkeypatch):
 
 def test_one_stop_fares_show_travel_time():
     trip = fw.Trip("PHX", dt.date(2027, 1, 14), dt.date(2027, 1, 19), "Thu-Tue")
-    assert fw.fare_line(trip, fare(250), CFG) == "🔥$250 EWR 1/14–Tue 1/19 · United"
-    assert fw.fare_line(trip, fare(350, stops=1, minutes=510), CFG).endswith("· United · 1 stop 8h30")
+    assert fw.fare_line(trip, fare(250), CFG) == "$250 EWR 1/14-1/19 | United"
+    assert fw.fare_line(trip, fare(350, stops=1, minutes=510), CFG).endswith("| United | 1 stop 8h30")
